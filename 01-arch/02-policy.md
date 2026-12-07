@@ -57,17 +57,25 @@ Selector is a mechanism to specify which of the previously filtered nodes will b
 
 1. `Name` — name that can be referred to
 2. `Attribute` — name of the attribute for grouping nodes. When it is set, nodes are grouped in buckets based on `Attribute` value. It can be omitted to create buckets "randomly".
-3. `Count` — number of nodes to be included in a bucket or number of buckets, depending on `Clause`.
+3. `Count` — number of nodes to be included in a bucket or number of buckets, depending on `Clause`. Under flexible CBF (`4294967295`), `Count` specifies the maximum number of nodes (or buckets for `DISTINCT`) to select rather than being multiplied by CBF. Setting `Count` to `0` or omitting it (written as `SELECT *` in NetmapQL) selects all matching nodes and is allowed only with flexible CBF.
 4. `Clause` specifies how `Count` is interpreted:
    - `SAME` — choose nodes from the same bucket
    - `DISTINCT` — choose nodes from distinct buckets
 5. `Filter` — name of the filter to choose nodes from. If it is omitted or is `*`, all nodes from the netmap are used.
 
+For `SELECT *` (`Count` set to `0` or omitted), node selection depends on `Clause` and `Attribute`:
+
+- `SAME` — selects one bucket that satisfies the minimum node requirement of referencing rules (if any) and includes all nodes in that bucket.
+- `DISTINCT` (or unspecified `Clause` with an `Attribute`) — selects one node from every distinct bucket.
+- omitted `Attribute` (with `DISTINCT` or unspecified `Clause`) — every filtered node forms its own bucket, so all filtered nodes are selected.
+
 Selector can return different set of nodes for every epoch; however, they are always the same on each storage node having the same netmap. The degree to which this set of nodes is changed also depends on how strict the filter is. For example, if we select a few nodes based on a very specific attribute, this set will always be the same. However, if all these nodes go down, data can be lost.
 
 ### Replicas
 
-Replica is an independent set of nodes where single object copy is stored. It can refer to selector (by default all nodes are considered) and can specify a number of copies to store.
+Replica is an independent set of nodes where object copies are stored. Each replica rule specifies the number of copies to store (`Count`) and an optional `Selector` name. The replica count is required, must not be zero (`REP 0` is prohibited), is limited to `8`, and defines the rule's minimum required number of nodes.
+
+If a replica rule omits a selector name and the policy has no selectors, an implicit selector over all nodes (`*`) with `Count` equal to the replica count is used; if the policy defines selectors, nodes from all selectors are combined.
 
 ### EC rules
 
@@ -76,9 +84,28 @@ defining a set of nodes storing object data, but this data is split and encoded
 according to EC policy settings (data and parity parts). More on EC in the
 respective chapter.
 
+An EC rule requires at least `data_part_num + parity_part_num` nodes (used as the minimum under flexible CBF and as the implicit selector count when the policy defines no selectors) and follows the same selector reference and omission behavior as replica rules.
+
 ### Container Backup Factor
 
-Container backup factor (`CBF`) controls maximum number of nodes to be included in a container's node set. It doesn't set strict boundaries, though. Consider placement policy which selects `X` nodes in 2 different countries with `CBF 2`. In this case, we can expect container's node set to have from `X` to `X * 2` nodes in every selected country. Having less than `X * 2` nodes is not considered as fail.
+Container backup factor (`CBF`) controls how deep NeoFS searches for alternative nodes to include in a container's node set. It supports two modes:
+
+- **Flexible CBF (`4294967295`, recommended)** — `Selector.count` specifies the maximum number of nodes to include, while the minimum required number of nodes is defined by the corresponding `Replica.count` or EC rule (`data_part_num + parity_part_num`). Selecting fewer than `Selector.count` nodes is accepted as long as the rule's minimum is satisfied; selecting fewer than that minimum fails node selection.
+- **Legacy (multiplier) CBF (any other value; `0` or omitted defaults to `3`)** — targets `Selector.count * CBF` nodes, with `Selector.count` as the selector's minimum. Having fewer than `Selector.count * CBF` nodes down to `Selector.count` is not considered a failure. For example, a placement policy selecting `X` nodes in 2 different countries with `CBF 2` yields from `X` to `X * 2` nodes in each selected country. `SELECT *` (`Selector.count = 0`) is disallowed in this mode.
+
+Unless `Selector.count = 0` (`SELECT *`) is used with flexible CBF (`4294967295`), the resulting node count is limited to `64` per rule (`Replica` or `EC`) and `512` overall. These limits are checked against `Selector.count` directly under flexible CBF (or against the rule's implicit count when no selector is specified), and against `Selector.count * CBF` in legacy multiplier mode.
+
+For example, in NetmapQL, to store 3 replicas using flexible CBF on at most 20 nodes:
+
+```
+REP 3 CBF 4294967295 SELECT 20 FROM *
+```
+
+Or on all available nodes in the network map:
+
+```
+REP 3 CBF 4294967295 SELECT * FROM *
+```
 
 ### Initial placement
 

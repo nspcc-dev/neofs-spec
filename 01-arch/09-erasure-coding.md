@@ -55,7 +55,7 @@ As always, payload checksum(s), ID and signature are set last and seal the part 
 
 Each part object is stored in the container in one copy. Storage nodes are selected from the network map similar to REP rules.
 The object for the **i**-th part is placed in the **i**-th node. If it is unavailable, the backup nodes with indexes **m * n + i**
-(**n = d + p**, **m = 1, ..., CBF-1**). If all nodes for the **i**-th part are unavailable, nodes for the **i+1**-th (0 for the last)
+(**n = d + p**, **m = 1, 2, ...**). If all nodes for the **i**-th part are unavailable, nodes for the **i+1**-th (0 for the last)
 part are tried, and so on.
 
 ### Reconstruction
